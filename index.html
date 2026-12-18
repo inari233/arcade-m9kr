@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+  <meta name="theme-color" content="#462ce5">
+  <title>群聊小游戏 · 个来整一把</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { --pop-sans: 'Pop Report Sans', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:#191245; color:white; font-family:var(--pop-sans); }
+    #opening { margin:auto; max-width:490px; min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; justify-content:center; background:#462ce5; padding:30px; }
+    #opening strong { font-size:clamp(38px,12vw,64px); font-weight:900; color:#ceff00; letter-spacing:-.065em; }
+    #opening progress { margin-top:30px; width:100%; accent-color:#ceff00; }
+    #opening p { line-height:1.6; }
+    #invite textarea {width:100%;padding:12px;font:inherit;border:2px solid #171349;resize:vertical;}
+    #invite button {width:100%;margin-top:12px;}
+    #arcade .arc-retry {outline:2px dashed #462ce5;color:#462ce5;cursor:pointer;}
+    #invite button, #retry { background:#ceff00; color:#171349; border:0; padding:14px; font-size:16px; font-weight:bold; }
+    #arcade { display:flex; flex-direction:column; height:100vh; height:100dvh; max-height:none; }
+    #arcade:empty, #arcade [hidden] { display:none; }
+    #arcade .arc-body:has(.arc-games) { padding-top:max(14px,env(safe-area-inset-top)); }
+    #arcade .arc-games { flex:1 0 auto; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    #arcade .arc-tile .sq-art { width:clamp(40px,15cqw,68px); height:clamp(40px,15cqw,68px); }
+    #arcade .arc-body .arc-links button { min-height:44px; }
+    #arcade .arc-foot .arc-action { font-weight:800; }
+    #arcade .arc-foot .arc-user>span:last-child { max-width:29cqw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #arcade .arc-foot .arc-action:last-child { flex-shrink:0; }
+    #arcade .arc-tile { gap:1cqw; }
+    #arcade .arc-tile strong { font-size:clamp(16px,5cqw,24px); }
+    #arcade .arc-tile>span { font-size:clamp(13px,3.6cqw,16px); }
+    #arcade .arc-tile-head span { font-size:clamp(12px,3.35cqw,15px); }
+    #arcade .arc-tile:active, #arcade .arc-main:active { transform:translateY(2px); }
+    @media(max-height:730px) {
+      #arcade .arc-body:has(.arc-games) { gap:10px; padding-block:max(10px,env(safe-area-inset-top)) 8px; }
+      #arcade .arc-tile { padding:2cqw 2.5cqw; gap:.4cqw; }
+      #arcade .arc-tile .sq-art { width:10cqw; height:10cqw; }
+      #arcade .arc-tile-head { margin-bottom:0; }
+      #arcade .arc-foot { min-height:49px; padding:4px 0 max(4px,env(safe-area-inset-bottom)); }
+      #arcade .arc-body .arc-links button { min-height:38px; }
+    }
+  </style>
+</head>
+<body>
+  <section id="opening">
+    <strong>个来整一把</strong>
+    <progress id="load-bar" max="100"></progress>
+    <p id="report-loading" role="status">正在加载题目…</p>
+    <button id="retry" type="button" hidden>重新打开</button>
+    <form id="invite" hidden autocomplete="off">
+      <textarea name="address" aria-label="群里的完整游戏链接" placeholder="粘贴完整链接或战绩消息" rows="3" required spellcheck="false"></textarea>
+      <button type="submit">进入游戏</button>
+    </form>
+    <noscript>请用支持 JavaScript 的浏览器打开完整链接。</noscript>
+  </section>
+  <main id="arcade" class="arc-dialog"></main>
+  <script>
+(async function () {
+  'use strict';
+  const status = document.getElementById('report-loading');
+  const retry = document.getElementById('retry');
+  const progress = document.getElementById('load-bar');
+  const invite = document.getElementById('invite');
+  const fragment = location.hash.slice(1).split('/')[0];
+  retry.onclick = () => location.reload();
+  invite.onsubmit = event => {
+    event.preventDefault();
+    const match = invite.elements.address.value.trim().match(/(?:#|^)([0-9a-f]{32})(\/play\/[a-z0-9-]+(?:\/[a-z0-9]{16})?)?/i);
+    if (!match) {
+      status.textContent = '链接里少了 # 后面的邀请信息，请从群里复制完整链接。';
+      return;
+    }
+    location.hash = match[1].toLowerCase() + (match[2] || '');
+    location.reload();
+  };
+  function fail(message, missingLink = false) {
+    status.textContent = message;
+    progress.hidden = true;
+    retry.hidden = missingLink;
+    invite.hidden = !missingLink;
+  }
+  if (!/^[0-9a-f]{32}$/.test(fragment)) {
+    fail('请把群里的完整游戏链接粘贴到下面，记得带上 # 后面那一段。', true);
+    return;
+  }
+  if (!window.crypto || !crypto.subtle) {
+    fail('请点右上角的菜单，选择「在浏览器打开」。');
+    return;
+  }
+  try {
+    const bytes = Uint8Array.from(fragment.match(/../g), pair => parseInt(pair, 16));
+    const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['decrypt']);
+    async function download(name) {
+      const control = new AbortController();
+      const timer = setTimeout(() => control.abort(), 30000);
+      try {
+        const response = await fetch(name, {credentials: 'omit', referrerPolicy: 'no-referrer', signal: control.signal});
+        if (!response.ok) throw Error('download');
+        return new Uint8Array(await response.arrayBuffer());
+      } finally { clearTimeout(timer); }
+    }
+    async function readAsset(name) {
+      let raw;
+      try { raw = await download(name); }
+      catch { raw = await download(name); }
+      return crypto.subtle.decrypt({
+        name: 'AES-GCM', iv: raw.subarray(0, 12), additionalData: new TextEncoder().encode(name)
+      }, key, raw.subarray(12));
+    }
+    const content = await readAsset('6bfbee169a4810c48592.bin');
+    const [script, included, later] = JSON.parse(new TextDecoder().decode(content));
+    const sources = new Map();
+    for (const [path, type, encoded] of included) {
+      const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+      sources.set(path, URL.createObjectURL(new Blob([data], {type})));
+    }
+    const pending = new Map();
+    function assetUrl(path) {
+      if (!pending.has(path)) {
+        const [name, type] = later[path];
+        const request = readAsset(name).then(data => URL.createObjectURL(new Blob([data], {type})));
+        pending.set(path, request);
+        request.catch(() => pending.delete(path));
+      }
+      return pending.get(path);
+    }
+    window.loadArcadePicture = (img, path) => {
+      img.alt = '加载中…';
+      assetUrl(path).then(url => {
+        img.src = url;
+        img.alt = '群聊表情包';
+      }).catch(() => {
+        if (!img.isConnected) return;
+        img.alt = '点此重试';
+        img.classList.add('arc-retry');
+        img.addEventListener('click', event => {
+          event.stopPropagation();
+          img.classList.remove('arc-retry');
+          window.loadArcadePicture(img, path);
+        }, {once: true});
+      });
+    };
+    const code = document.createElement('script');
+    code.textContent = script.replace(/\.\/assets\/[a-f0-9]{24}\.[a-z0-9]+/g, path => sources.get(path) || path);
+    document.body.append(code);
+    code.remove();
+    if (!document.querySelector('#arcade .arc-body')) throw Error('reader');
+    document.getElementById('opening').remove();
+    const font = Object.keys(later).find(path => later[path][1] === 'font/woff2');
+    if (font && window.FontFace) {
+      assetUrl(font).then(url => new FontFace('Pop Report Sans', 'url(' + url + ')', {weight: '100 900', display: 'swap'}).load())
+        .then(face => document.fonts.add(face)).catch(() => {});
+    }
+  } catch (err) {
+    if (err.name === 'OperationError') fail('邀请信息不匹配，请重新粘贴群里的完整链接。', true);
+    else fail('这次没加载成功，请点下面重试，或用手机浏览器打开完整链接。');
+  }
+})();
+
+</script>
+</body>
+</html>
