@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN" data-report-reader data-report-reading="paged" data-report-paged-viewports="390x844 390x744 390x700 390x658 390x620 390x568 430x932 430x658">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+  <title>群聊纪事 · 2026 特别版</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { margin:0; color:#fff; font-family:system-ui,sans-serif; }
+    body:has(#opening) { background:#4345ef; }
+    #opening { box-sizing:border-box; display:flex; min-height:100vh; min-height:100svh; max-width:480px; margin:auto; padding:8vh 7vw; flex-direction:column; justify-content:center; }
+    #opening small { font-weight:800; color:#fff; letter-spacing:.1em; }
+    #opening strong { font:900 clamp(62px,17vw,92px)/1.2 system-ui,sans-serif; color:#caff00; letter-spacing:-.07em; }
+    #opening progress { width:100%; height:6px; margin:40px 0 0; accent-color:#caff00; }
+    #opening p { line-height:1.65; }
+    #retry { width:max-content; padding:12px 22px; background:#caff00; color:#17123e; font:inherit; border:none; border-radius:6px; }
+  </style>
+</head>
+<body>
+  <section id="opening">
+    <small>群聊回顾 / 2026</small>
+    <strong>群聊开麦</strong>
+    <progress max="100" id="load-bar"></progress>
+    <p role="status" id="report-loading">正在打开群聊纪事…</p>
+    <button hidden id="retry" type="button">重新打开</button>
+    <noscript>请用支持 JavaScript 的浏览器打开完整链接。</noscript>
+  </section>
+  <main id="deck" class="deck"></main>
+
+  <script>
+(async function () {
+  'use strict';
+  const status = document.getElementById('report-loading');
+  const progress = document.getElementById('load-bar');
+  const retry = document.getElementById('retry');
+  const fragment = location.hash.slice(1).split('/')[0];
+  const games = !!document.getElementById('arcade');
+  const canUnzip = !games && typeof DecompressionStream === 'function';
+  retry.onclick = () => location.reload();
+  function fail(message) {
+    status.textContent = message;
+    progress.hidden = true;
+    retry.hidden = false;
+  }
+  if (!/^[0-9a-f]{32}$/.test(fragment)) {
+    fail('请从群里复制完整链接，记得带上 # 后面那一段，再用浏览器打开。');
+    return;
+  }
+  if (!window.crypto || !window.crypto.subtle) {
+    fail('请点右上角的菜单，选择「在浏览器打开」。');
+    return;
+  }
+  try {
+    const bytes = Uint8Array.from(fragment.match(/../g), pair => parseInt(pair,16));
+    const key = await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+    const loaded = new Map();
+    const sizes = new Map();
+    async function readFile(name) {
+      const response = await fetch(name, {credentials:'omit', referrerPolicy:'no-referrer'});
+      if (!response.ok) throw Error('download');
+      const size = Number(response.headers.get('Content-Length'));
+      const chunks = [];
+      if (response.body && response.body.getReader) {
+        const stream = response.body.getReader();
+        sizes.set(name,size);
+        let current = 0;
+        while (true) {
+          const {value,done} = await stream.read();
+          if (done) break;
+          chunks.push(value);
+          current += value.byteLength;
+          loaded.set(name,current);
+          if (sizes.size===2 && [...sizes.values()].every(Boolean)) {
+            const sum = map => [...map.values()].reduce((a,b)=>a+b,0);
+            const amount = Math.min(99,Math.floor(100*sum(loaded)/sum(sizes)));
+            progress.value = amount;
+            status.textContent = (games?'正在加载题目和表情包　':'正在加载群聊和表情包　')+amount+'%';
+          }
+        }
+      } else chunks.push(await response.arrayBuffer());
+      const raw = new Uint8Array(await new Response(new Blob(chunks)).arrayBuffer());
+      const options = {name:'AES-GCM',iv:raw.subarray(0,12),additionalData:new TextEncoder().encode(name)};
+      return crypto.subtle.decrypt(options,key,raw.subarray(12));
+    }
+    const payload = games ? 'games.bin' : (canUnzip ? '5c5edfe4a0d13230c80c.bin' : '1d55c565f0ef23821c7a.bin');
+    async function load(name) {
+      try { return await readFile(name); }
+      catch (error) {
+        if (error.name === 'OperationError') throw error;
+        return readFile(name);
+      }
+    }
+    const [core,images] = await Promise.all([load(payload),load("d0c2c013e9798d30a1dd.bin")]);
+    const unpacked = canUnzip ? new Blob([core]).stream().pipeThrough(new DecompressionStream('gzip')) : core;
+    const [code,assets] = await new Response(unpacked).json();
+    const urls = new Map();
+    let offset = 0;
+    for (const [path,type,length] of assets) {
+      const blob = new Blob([new Uint8Array(images,offset,length)],{type});
+      urls.set(path,URL.createObjectURL(blob));
+      offset += length;
+    }
+    status.textContent='马上开了…';
+    for (const text of code) {
+      const script = document.createElement('script');
+      script.textContent = text.replace(/\.\/assets\/[a-f0-9]{24}\.[a-z0-9]+/g,path=>urls.get(path));
+      document.body.appendChild(script);
+      script.remove();
+    }
+    if (!document.querySelector(games?'#arcade .arc-body':'.sq-shortcuts')) throw Error('reader');
+    document.title=window.__REPORT_DATA__.group.name+' · 2026 群聊纪事';
+    await window.arcadeReady;
+    document.getElementById('opening').remove();
+    window.dispatchEvent(new Event('resize'));
+  } catch (err) {
+    fail(err.name==='OperationError'?'链接好像少了一段，请从群里重新复制完整链接。':'加载中断，点下面重试，或用手机浏览器打开完整链接。');
+  }
+})();
+
+</script>
+</body>
+</html>
