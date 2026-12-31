@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src blob: data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
@@ -17,10 +17,7 @@
     #opening strong { font-size:clamp(38px,12vw,64px); font-weight:900; color:#ceff00; letter-spacing:-.065em; }
     #opening progress { margin-top:30px; width:100%; accent-color:#ceff00; }
     #opening p { line-height:1.6; }
-    #invite textarea {width:100%;padding:12px;font:inherit;border:2px solid #171349;resize:vertical;}
-    #invite button {width:100%;margin-top:12px;}
-    #arcade .arc-retry {outline:2px dashed #462ce5;color:#462ce5;cursor:pointer;}
-    #invite button, #retry { background:#ceff00; color:#171349; border:0; padding:14px; font-size:16px; font-weight:bold; }
+    #retry { background:#ceff00; color:#171349; border:0; padding:14px; font-size:16px; font-weight:bold; }
     #arcade { display:flex; flex-direction:column; height:100vh; height:100dvh; max-height:none; }
     #arcade:empty, #arcade [hidden] { display:none; }
     #arcade .arc-body:has(.arc-games) { padding-top:max(14px,env(safe-area-inset-top)); }
@@ -43,16 +40,40 @@
       #arcade .arc-foot { min-height:49px; padding:4px 0 max(4px,env(safe-area-inset-bottom)); }
       #arcade .arc-body .arc-links button { min-height:38px; }
     }
+  #opening {
+  position:fixed; inset:0; z-index:1000; isolation:isolate;
+  width:min(100%,490px); max-width:100%; min-height:0; padding:30px;
+  justify-content:center; overflow:auto;
+  background:radial-gradient(ellipse at 110% 28%,#6865ff 0%,transparent 49%),#412ade;
+  box-shadow:0 0 0 100vmax #161240;
+}
+#opening::before {
+  content:''; position:absolute; z-index:-1; inset:0;
+  background:repeating-conic-gradient(from -10deg at 90% 44%,#ffffff12 0 8deg,transparent 8deg 21deg);
+  mask-image:linear-gradient(to left,black,transparent 95%);
+}
+#opening strong {font-size:clamp(40px,12vw,62px);color:#d5ff12;letter-spacing:-.05em;line-height:1.22;text-shadow:0 4px #191452}
+#opening small {font-size:13px;font-weight:800;letter-spacing:.09em;margin-bottom:8px}
+#opening p {line-height:1.55;font-size:15px;color:#fff}
+#opening progress {display:block;accent-color:#ceff00;width:100%;height:9px;margin-top:26px;border:0;border-radius:3px;overflow:hidden}
+#opening progress::-webkit-progress-bar {background:#281989}
+#opening progress::-webkit-progress-value {background:#ceff00;transition:width .2s ease}
+#opening [hidden]{display:none!important}
+#invite textarea {width:100%;padding:12px;box-sizing:border-box;border:2px solid #171349;resize:vertical;font:inherit;font-size:16px;line-height:1.5;border-radius:6px}
+#invite button,#opening #retry{width:100%;background:#ceff00;color:#171349;margin-top:10px;padding:13px 10px;font-weight:900;border:2px solid #171349;box-shadow:0 3px #171349;border-radius:6px;font-size:16px}
+@media (prefers-reduced-motion:reduce){#opening progress::-webkit-progress-value {transition:none}}
+
   </style>
 </head>
 <body>
   <section id="opening">
+    <small>群聊小游戏 / 2026</small>
     <strong>个来整一把</strong>
     <progress id="load-bar" max="100"></progress>
-    <p id="report-loading" role="status">正在加载题目…</p>
+    <p id="report-loading" role="status">正在加载题目和表情包…</p>
     <button id="retry" type="button" hidden>重新打开</button>
     <form id="invite" hidden autocomplete="off">
-      <textarea name="address" aria-label="群里的完整游戏链接" placeholder="粘贴完整链接或战绩消息" rows="3" required spellcheck="false"></textarea>
+      <textarea name="address" aria-label="群里的完整链接" placeholder="粘贴群里的完整链接" rows="3" required spellcheck="false"></textarea>
       <button type="submit">进入游戏</button>
     </form>
     <noscript>请用支持 JavaScript 的浏览器打开完整链接。</noscript>
@@ -62,103 +83,208 @@
 (async function () {
   'use strict';
   const status = document.getElementById('report-loading');
-  const retry = document.getElementById('retry');
   const progress = document.getElementById('load-bar');
+  const retry = document.getElementById('retry');
   const invite = document.getElementById('invite');
-  const fragment = location.hash.slice(1).split('/')[0];
+  const report = !!document.getElementById('deck');
+  const starting = report ? '正在翻群聊' : '正在准备题目';
+  const fragment = location.hash.slice(1).split('/')[0].toLowerCase();
   retry.onclick = () => location.reload();
-  invite.onsubmit = event => {
-    event.preventDefault();
-    const match = invite.elements.address.value.trim().match(/(?:#|^)([0-9a-f]{32})(\/play\/[a-z0-9-]+(?:\/[a-z0-9]{16})?)?/i);
-    if (!match) {
-      status.textContent = '链接里少了 # 后面的邀请信息，请从群里复制完整链接。';
-      return;
-    }
-    location.hash = match[1].toLowerCase() + (match[2] || '');
-    location.reload();
-  };
-  function fail(message, missingLink = false) {
+  function fail(message, needsLink = false) {
     status.textContent = message;
     progress.hidden = true;
-    retry.hidden = missingLink;
-    invite.hidden = !missingLink;
+    retry.hidden = needsLink;
+    invite.hidden = !needsLink;
   }
+  invite.onsubmit = event => {
+    event.preventDefault();
+    const text = invite.elements.address.value.trim().replace(/%23/gi,'#').replace(/%2f/gi,'/');
+    const matches = [...text.matchAll(/(?:#|^)([0-9a-f]{32})(\/(?:play|personal|moment)\/[a-z0-9-]+(?:\/[a-z0-9-]+)?)?/gi)];
+    const found = matches.find(match => {
+      const prefix = text.slice(0,match.index).split(/\s/).pop();
+      return !prefix.includes('://') || prefix.endsWith('/recap/') === report;
+    });
+    if (!found) {
+      status.textContent = '请复制完整的'+(report?'纪事':'游戏')+'链接，包含 # 后面的邀请信息。';
+      return;
+    }
+    location.hash = found[0].replace(/^#/,'').toLowerCase();
+    location.reload();
+  };
   if (!/^[0-9a-f]{32}$/.test(fragment)) {
-    fail('请把群里的完整游戏链接粘贴到下面，记得带上 # 后面那一段。', true);
+    fail('邀请信息缺了一段，请打开群里的完整链接，或粘贴到这里。',true);
     return;
   }
-  if (!window.crypto || !crypto.subtle) {
-    fail('请点右上角的菜单，选择「在浏览器打开」。');
+  if (!window.crypto?.subtle) {
+    fail('请点右上角菜单，选择「在浏览器打开」。');
     return;
+  }
+  const modern = typeof DecompressionStream === 'function' && typeof Blob.prototype.stream === 'function';
+  const entry = modern ? '330b620d8f22e84a321f.bin' : 'f16ba72375c3e3afe1b1.bin';
+  function advance(value, label) {
+    progress.value = value;
+    status.textContent = label + '　' + value + '%';
   }
   try {
-    const bytes = Uint8Array.from(fragment.match(/../g), pair => parseInt(pair, 16));
-    const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['decrypt']);
-    async function download(name) {
+    advance(3,starting);
+    const bytes = Uint8Array.from(fragment.match(/../g), pair => parseInt(pair,16));
+    const key = await crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt']);
+    // Each encrypted file has an immutable, content-specific name.
+    let encrypted;
+    async function saveForReturn(raw) {
+      if (!navigator.serviceWorker || !window.caches || navigator.onLine===false) return;
+      const worker = new URL(report?'../revisit.js':'revisit.js',location.href);
+      if (worker.pathname!=='/arcade-m9kr/revisit.js') return;
+      await navigator.serviceWorker.register(worker.href);
+      const cache = await caches.open('m9kr-readers-v1');
+      const path = new URL('./',location.href).href;
+      const page = await fetch(path,{cache:'force-cache',credentials:'omit',referrerPolicy:'no-referrer'});
+      if (!page.ok || !(await page.clone().text()).includes(entry)) return;
+      await cache.put(path+entry,new Response(raw,{headers:{'Content-Type':'application/octet-stream'}}));
+      await cache.put(path,page);
+      for (const request of await cache.keys()) {
+        if (request.url.startsWith(path) && /^[0-9a-f]{20}[.]bin$/.test(request.url.slice(path.length)) && request.url!==path+entry)
+          await cache.delete(request);
+      }
+    }
+    async function download(name, attempt) {
       const control = new AbortController();
-      const timer = setTimeout(() => control.abort(), 30000);
+      const timer = setTimeout(()=>control.abort(), attempt ? 28000 : 13000);
       try {
-        const response = await fetch(name, {credentials: 'omit', referrerPolicy: 'no-referrer', signal: control.signal});
+        const response = await fetch(name, {
+          credentials:'omit', referrerPolicy:'no-referrer', signal:control.signal,
+          cache:attempt ? 'reload' : 'force-cache'
+        });
         if (!response.ok) throw Error('download');
-        return new Uint8Array(await response.arrayBuffer());
+        const size = Number(response.headers.get('content-length'));
+        if (name!==entry || !size || !response.body?.getReader || size > 10000000) {
+          return new Uint8Array(await response.arrayBuffer());
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        for (;;) {
+          const {done,value} = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.byteLength;
+          advance(Math.min(82, 5+Math.floor(77*loaded/size)),starting);
+        }
+        return new Uint8Array(await new Blob(chunks).arrayBuffer());
       } finally { clearTimeout(timer); }
     }
     async function readAsset(name) {
       let raw;
-      try { raw = await download(name); }
-      catch { raw = await download(name); }
-      return crypto.subtle.decrypt({
-        name: 'AES-GCM', iv: raw.subarray(0, 12), additionalData: new TextEncoder().encode(name)
-      }, key, raw.subarray(12));
-    }
-    const content = await readAsset('59836e54e5cf91ae407a.bin');
-    const [script, included, later] = JSON.parse(new TextDecoder().decode(content));
-    const sources = new Map();
-    for (const [path, type, encoded] of included) {
-      const data = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
-      sources.set(path, URL.createObjectURL(new Blob([data], {type})));
-    }
-    const pending = new Map();
-    function assetUrl(path) {
-      if (!pending.has(path)) {
-        const [name, type] = later[path];
-        const request = readAsset(name).then(data => URL.createObjectURL(new Blob([data], {type})));
-        pending.set(path, request);
-        request.catch(() => pending.delete(path));
+      try { raw = await download(name,0); }
+      catch {
+        if (name===entry) status.textContent='网络有点慢，正在重新连接…';
+        raw = await download(name,1);
       }
-      return pending.get(path);
+      if (name===entry) encrypted=raw;
+      return crypto.subtle.decrypt({
+        name:'AES-GCM',iv:raw.subarray(0,12),additionalData:new TextEncoder().encode(name)
+      },key,raw.subarray(12));
     }
-    window.loadArcadePicture = (img, path) => {
-      img.alt = '加载中…';
-      assetUrl(path).then(url => {
-        img.src = url;
-        img.alt = '群聊表情包';
-      }).catch(() => {
-        if (!img.isConnected) return;
-        img.alt = '点此重试';
-        img.classList.add('arc-retry');
-        img.addEventListener('click', event => {
-          event.stopPropagation();
-          img.classList.remove('arc-retry');
-          window.loadArcadePicture(img, path);
-        }, {once: true});
-      });
-    };
-    const code = document.createElement('script');
-    code.textContent = script.replace(/\.\/assets\/[a-f0-9]{24}\.[a-z0-9]+/g, path => sources.get(path) || path);
-    document.body.append(code);
-    code.remove();
+    let content = await readAsset(entry);
+    advance(86,'正在打开');
+    if (modern) {
+      const stream = new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
+      content = await new Response(stream).arrayBuffer();
+    }
+    const length = new DataView(content).getUint32(0,true);
+    const header = new TextDecoder().decode(new Uint8Array(content,4,length));
+    const [scripts, included, later] = JSON.parse(header);
+    const sources = new Map();
+    const originals = new Map();
+    let offset = length + 4;
+    for (const [path,type,size] of included) {
+      const url = URL.createObjectURL(new Blob([new Uint8Array(content,offset,size)],{type}));
+      offset += size;
+      sources.set(path,url);
+      if (later[path]) originals.set(url,later[path]);
+    }
+    if (offset!==content.byteLength) throw Error('size');
+    content=null;
+    const pending = new Map();
+    function fullSize(preview) {
+      const [name,type] = originals.get(preview);
+      if (!pending.has(name)) {
+        const promise = readAsset(name).then(raw=>URL.createObjectURL(new Blob([raw],{type})));
+        pending.set(name,promise);
+        promise.catch(()=>pending.delete(name));
+      }
+      return pending.get(name);
+    }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    async function upgrade(img) {
+      const preview = img.src;
+      if (!originals.has(preview)) return;
+      if (location.protocol!=='file:' && navigator.onLine===false) {
+        window.addEventListener('online',()=>{if(img.isConnected) upgrade(img)},{once:true});
+        return;
+      }
+      if (reduced.matches && img.closest('.face-key, .personal-expression-feature')) return;
+      try {
+        const url = await fullSize(preview);
+        if (img.isConnected && img.src===preview) img.src=url;
+      } catch {
+        // The local thumbnail stays playable even on a slow or interrupted connection.
+        img.addEventListener('pointerenter',()=>upgrade(img),{once:true});
+      }
+    }
+    const visible = window.IntersectionObserver && new IntersectionObserver(entries=>{
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          visible.unobserve(entry.target);
+          upgrade(entry.target);
+        }
+      }
+    });
+    function watch(img) {
+      if (!originals.has(img.src)) return;
+      if (visible) visible.observe(img);
+      else upgrade(img);
+    }
+    new MutationObserver(changes=>{
+      for (const change of changes) {
+        for (const node of change.addedNodes) {
+          if (node.nodeType!==1) continue;
+          if (node.tagName==='IMG') watch(node);
+          else node.querySelectorAll('img').forEach(watch);
+        }
+        if (visible) for (const node of change.removedNodes) {
+          if (node.nodeType!==1) continue;
+          if (node.tagName==='IMG') visible.unobserve(node);
+          else node.querySelectorAll('img').forEach(img=>visible.unobserve(img));
+        }
+      }
+    }).observe(document.body,{childList:true,subtree:true});
+    advance(94,'马上就好');
+    if (report && !window.recapShareUrl) window.recapShareUrl = location.origin+location.pathname+'#'+fragment;
+    for (const source of scripts) {
+      const code = document.createElement('script');
+      code.textContent=source.replace(/\.\/assets\/[a-f0-9]{24}\.[a-z0-9]+/g, path=>sources.get(path)||path);
+      document.body.append(code);
+      code.remove();
+    }
     await window.arcadeReady;
-    if (!document.querySelector('#arcade .arc-body')) throw Error('reader');
+    if (!document.querySelector(report ? '.sq-shortcuts' : '#arcade .arc-body')) throw Error('render');
     document.getElementById('opening').remove();
-    const font = Object.keys(later).find(path => later[path][1] === 'font/woff2');
-    if (font && window.FontFace) {
-      assetUrl(font).then(url => new FontFace('Pop Report Sans', 'url(' + url + ')', {weight: '100 900', display: 'swap'}).load())
-        .then(face => document.fonts.add(face)).catch(() => {});
+    if (report) {
+      document.title=window.__REPORT_DATA__.group.name+' · '+document.title;
+      window.QQ_STAGE.goTo(window.QQ_STAGE.current(),{instant:true});
+      window.dispatchEvent(new Event('resize'));
+    }
+    saveForReturn(encrypted).catch(()=>{});
+    encrypted=null;
+    const font = Object.values(later).find(([,type])=>type==='font/woff2');
+    if (font && window.FontFace && (navigator.onLine!==false || location.protocol==='file:')) {
+      readAsset(font[0]).then(bytes=>new FontFace('Pop Report Sans',bytes,{weight:'100 900',display:'swap'}).load())
+        .then(face=>document.fonts.add(face)).catch(()=>{});
     }
   } catch (err) {
-    if (err.name === 'OperationError') fail('邀请信息不匹配，请重新粘贴群里的完整链接。', true);
-    else fail('这次没加载成功，请点下面重试，或用手机浏览器打开完整链接。');
+    if (err.name==='OperationError') fail('邀请信息不匹配，请检查群里的完整链接。',true);
+    else fail('加载中断，请点下面重试，或用手机浏览器打开完整链接。');
   }
 })();
 
